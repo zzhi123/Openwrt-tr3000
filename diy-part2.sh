@@ -12,14 +12,11 @@
 
 set -euo pipefail
 
-# Replace the older OpenClash package from the ImmortalWrt LuCI feed with the
-# same tested release used by the snapshot build. Pinning both ImmortalWrt and
-# OpenClash makes this stable branch reproducible; the Mihomo core remains
-# user-managed.
+# Pull the pinned OpenClash release on every build. Leave Mihomo user-managed.
 rm -rf package/feeds/luci/luci-app-openclash package/OpenClash
 for attempt in 1 2 3; do
     rm -rf package/OpenClash
-    if timeout 300 git clone --branch v0.47.133 --single-branch --depth 1 \
+    if timeout 300 git clone --branch v0.48.002 --single-branch --depth 1 \
         --filter=blob:none --sparse \
         https://github.com/vernesong/OpenClash.git package/OpenClash && \
         timeout 300 git -C package/OpenClash sparse-checkout set \
@@ -27,11 +24,12 @@ for attempt in 1 2 3; do
         break
     fi
     [ "$attempt" -lt 3 ] || {
-        echo "Unable to download the latest OpenClash source" >&2
+        echo "Unable to download the pinned OpenClash source" >&2
         exit 1
     }
 done
-test -f package/OpenClash/luci-app-openclash/Makefile
+test "$(git -C package/OpenClash rev-parse HEAD)" = e553e82e01c697aefbe1555261a503f425e00ccd
+grep -Fxq 'PKG_VERSION:=0.48.002' package/OpenClash/luci-app-openclash/Makefile
 echo "OpenClash source: $(git -C package/OpenClash rev-parse HEAD)"
 grep -E '^(PKG_VERSION|PKG_RELEASE):=' \
     package/OpenClash/luci-app-openclash/Makefile || true

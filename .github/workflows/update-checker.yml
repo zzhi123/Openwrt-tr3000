@@ -18,7 +18,7 @@ permissions:
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt
-  REPO_BRANCH: v24.10.6
+  REPO_BRANCH: v24.10.7
 
 on:
   workflow_dispatch:
@@ -39,10 +39,10 @@ jobs:
 
     - name: Compare Commit Hash
       id: cacheHash
-      uses: actions/cache@v3
+      uses: actions/cache@v4
       with:
         path: .commitHash
-        key: commitHash_${{ steps.getHash.outputs.commitHash }}
+        key: commitHash_${{ github.ref_name }}_${{ steps.getHash.outputs.commitHash }}
 
     - name: Save New Commit Hash
       if: steps.cacheHash.outputs.cache-hit != 'true'
@@ -59,7 +59,7 @@ jobs:
             owner: context.repo.owner,
             repo: context.repo.repo,
             workflow_id: 'openwrt-builder.yml',
-            ref: 'immortalwrt-official-24.10.6'
+            ref: 'immortalwrt-official-24.10.7-112m'
           })
 
     - name: Delete workflow runs

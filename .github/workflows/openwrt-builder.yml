@@ -1,7 +1,7 @@
 #
 # https://github.com/P3TERX/Actions-OpenWrt
 #
-# File: .github/workflows/openwrt-bulder.yml
+# File: .github/workflows/openwrt-builder.yml
 # Description: Build OpenWrt using GitHub Actions
 #
 # Copyright (c) 2019-2024 P3TERX <https://p3terx.com>
@@ -18,8 +18,8 @@ on:
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt
-  REPO_BRANCH: v24.10.6
-  FIRMWARE_LABEL: immortalwrt-official-24.10.6
+  REPO_BRANCH: v24.10.7
+  FIRMWARE_LABEL: immortalwrt-official-24.10.7-112m
   FEEDS_CONF: feeds.conf.default
   CONFIG_FILE: .config
   CUSTOM_PATCH_DIR: patches
@@ -56,7 +56,9 @@ jobs:
       working-directory: /workdir
       run: |
         df -hT $PWD
-        git clone $REPO_URL -b $REPO_BRANCH openwrt
+        git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" openwrt
+        test "$(git -C openwrt rev-parse HEAD)" = 4d0b5cb709a111add123018c7ce4941997e78fec
+        grep -Fxq 'r34055-54f94ca5b1e3' openwrt/version
         ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
 
     - name: Apply custom patches
@@ -84,7 +86,7 @@ jobs:
     - name: Load custom configuration
       run: |
         [ -e files ] && mv files openwrt/files
-        [ -e $CONFIG_FILE ] && mv $CONFIG_FILE openwrt/.config
+        cp "$CONFIG_FILE" openwrt/.config
         chmod +x $DIY_P2_SH
         cd openwrt
         $GITHUB_WORKSPACE/$DIY_P2_SH
@@ -94,6 +96,7 @@ jobs:
       run: |
         cd openwrt
         make defconfig
+        grep -Fxq CONFIG_TARGET_mediatek_filogic_DEVICE_cudy_tr3000-v1-112m=y .config
         make download -j8
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
@@ -104,6 +107,7 @@ jobs:
         cd openwrt
         echo -e "$(nproc) thread compile"
         make -j"$(nproc)"
+        bash "$GITHUB_WORKSPACE/verify-112m.sh" bin/targets/mediatek/filogic
         echo "status=success" >> $GITHUB_OUTPUT
         grep '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' > DEVICE_NAME
         [ -s DEVICE_NAME ] && echo "DEVICE_NAME=_$(cat DEVICE_NAME)" >> $GITHUB_ENV
@@ -122,15 +126,16 @@ jobs:
 
     - name: Organize files
       id: organize
-      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled()
+      if: steps.compile.outputs.status == 'success' && env.UPLOAD_FIRMWARE == 'true' && !cancelled()
       run: |
-        cd openwrt/bin/targets/*/*
-        rm -rf packages
-        rm -f sha256sums *-ram-*-bl2.bin
-        for file in *; do
-          mv "$file" "${FIRMWARE_LABEL}-${file}"
+        cd openwrt/bin/targets/mediatek/filogic
+        mkdir publish
+        for file in *-cudy_tr3000-v1-112m-squashfs-sysupgrade.bin *-cudy_tr3000-v1-112m.manifest *.buildinfo; do
+          cp "$file" "publish/${FIRMWARE_LABEL}-$file"
         done
+        cd publish
         sha256sum * > "${FIRMWARE_LABEL}-sha256sums"
+        sha256sum -c "${FIRMWARE_LABEL}-sha256sums"
         echo "FIRMWARE=$PWD" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
 
@@ -143,10 +148,14 @@ jobs:
 
     - name: Generate release tag
       id: tag
-      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+      if: steps.organize.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
         echo "release_tag=${FIRMWARE_LABEL}-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
-        touch release.txt
+        cat > release.txt <<'EOF'
+        This release is the ImmortalWrt 24.10.7 legacy 112M build for the weekdaycare multi-layout U-Boot.
+
+        Use only the `*-cudy_tr3000-v1-112m-squashfs-sysupgrade.bin` image after selecting the U-Boot `112m` layout. Do not use LuCI to switch layouts or force a cross-layout upgrade. Verify SHA256 before use.
+        EOF
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: Upload firmware to release
@@ -169,7 +178,7 @@ jobs:
 
     - name: Remove old Releases
       uses: dev-drprasad/delete-older-releases@master
-      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+      if: success() && steps.tag.outputs.status == 'success'
       with:
         keep_latest: 10
         delete_tags: true
